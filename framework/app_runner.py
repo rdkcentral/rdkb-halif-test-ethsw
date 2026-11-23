@@ -1,7 +1,7 @@
 # If not stated otherwise in this file or this component's LICENSE file the
 # following copyright and licenses apply:
 #
-# Copyright 2023 RDK Management
+# Copyright 2026 RDK Management
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -109,7 +109,7 @@ def execute(components, pytest_args, *, mode, report=None):
     # remote assumes the target backend is provisioned and already running.
     # Direct python -m pytest bypasses this function and starts no backend.
     with ExitStack() as cleanup:
-        if mode == "same-host" and not any(arg in ("--collect-only", "--co") for arg in pytest_args):
+        if mode == "same-host" and not any(arg in ("--collect-only", "--collectonly", "--co") for arg in pytest_args):
             for component in components:
                 backend = Backend(component, report)
                 cleanup.callback(backend.close)  # Register before startup can fail.
@@ -166,7 +166,7 @@ def main(argv=None, *, settings=None):
     report = RunReport(ROOT / "logs", selection.components, args.mode,
                        dict(levels=selection.levels, api=selection.api,
                             category=selection.case_type, case_id=selection.case_id),
-                       collection=any(arg in ("--collect-only", "--co") for arg in pytest_args))
+                       collection=any(arg in ("--collect-only", "--collectonly", "--co") for arg in pytest_args))
     report.data["console"] = args.console
     code, error = 1, None
     with report.workspace, report.console() as logfile:

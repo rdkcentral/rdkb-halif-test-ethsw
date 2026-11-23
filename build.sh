@@ -3,7 +3,7 @@
 # If not stated otherwise in this file or this component's LICENSE file the
 # following copyright and licenses apply:
 #
-# Copyright 2023 RDK Management
+# Copyright 2026 RDK Management
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,9 +18,8 @@
 # limitations under the License.
 
 
-# Usage: bash build.sh [additional CMake configuration arguments]
-# Example real HAL build:
-#   bash build.sh -DETHSW_HAL_LIB=/absolute/path/to/libethsw_hal.so
+# Usage: bash build.sh
+# Native binaries are configured and built separately with CMake.
 # Prerequisites: Git, CMake >= 3.13, make (or another CMake generator),
 # a C compiler, and Python >= 3.10 with venv/pip and development headers.
 # Python 3.10 is the verified environment for the current RAFT requirements.
@@ -97,13 +96,7 @@ printf '\nChecking RAFT import...\n'
     "$VENV_PYTHON" -c 'from framework.core.testControl import testController; print("RAFT testController import: OK")'
 )
 
-printf '\nConfiguring and building native binaries...\n'
-# build-run is searched by configs/settings.py. An empty ETHSW_HAL_LIB builds
-# the mock HAL; pass -DETHSW_HAL_LIB=... to test a vendor library instead.
-cmake -S "$ROOT" -B "$ROOT/build-run" "$@"
-cmake --build "$ROOT/build-run" --parallel "${BUILD_JOBS:-2}"
-
-printf '\nSetup/build complete.\n'
+printf '\nDependency setup complete. Native binaries were not built.\n'
 printf 'Python: %s\n' "$VENV_PYTHON"
 printf 'CLI:    %s/build-run/vl_cli\n' "$ROOT"
 printf 'Server: %s/build-run/ethsw_vl\n' "$ROOT"
