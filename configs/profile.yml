@@ -1,0 +1,15 @@
+ethsw:
+  port_ids: [1, 2, 3, 4]
+  # Ports CcspHalExtSw_setEthWanPort accepts on this DUT (returns 0). All other
+  # configured ports are driven as invalid cases and must return -1.
+  eth_wan_port_ids: [4]
+  port_interfaces:
+    1: eth1
+    2: eth2
+    3: eth3
+    4: eth4
+  # Match the DUT dispatcher's CMake flags, not the controller's local build.
+  # ethPortConfigure needs both; getCurrentWanHWConf needs AUTO_PORT_SWITCH.
+  features:
+    FEATURE_RDKB_WAN_MANAGER: true
+    FEATURE_RDKB_AUTO_PORT_SWITCH: true

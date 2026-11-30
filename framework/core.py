@@ -309,13 +309,31 @@ def selected_profile(config, component):
         config._profiles_by_path = {}
     return load_profile(path, config._profiles_by_path, get_settings().components[component].profile_adapter)
 
+@pytest.fixture(scope="session")
+def _raft_backend_checks():
+    return {}
+
+
 @pytest.fixture
-def raft_env(request):
+def raft_env(request, _raft_backend_checks):
     config = os.environ.get("RAFT_CONFIG")
     if not config:
         pytest.skip("Set RAFT_CONFIG to enable RAFT DUT tests")
     from .execution import RaftEnvironment
-    return RaftEnvironment(config, component_of(request.node))
+    environment = RaftEnvironment(config, component_of(request.node))
+    component = environment.settings.components[environment.component]
+    key = (environment.config, component.name, component.cli, component.socket_path)
+    if key not in _raft_backend_checks:
+        try:
+            environment.ensure_backend_ready()
+        except RuntimeError as error:
+            _raft_backend_checks[key] = str(error)
+        else:
+            _raft_backend_checks[key] = None
+    error = _raft_backend_checks[key]
+    if error is not None:
+        pytest.fail(error, pytrace=False)
+    return environment
 
 @pytest.fixture
 def api_name(request):

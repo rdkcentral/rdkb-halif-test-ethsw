@@ -98,7 +98,7 @@ printf '\nChecking RAFT import...\n'
 
 printf '\nDependency setup complete. Native binaries were not built.\n'
 printf 'Python: %s\n' "$VENV_PYTHON"
-printf 'CLI:    %s/build-run/vl_cli\n' "$ROOT"
+printf 'CLI:    %s/build-run/ethsw_cli\n' "$ROOT"
 printf 'Server: %s/build-run/ethsw_vl\n' "$ROOT"
 printf '\nActivate with: source "%s/.venv/bin/activate"\n' "$ROOT"
 printf 'DUT/rack configuration and SSH credentials must still be supplied separately.\n'

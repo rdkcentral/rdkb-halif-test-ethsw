@@ -38,6 +38,10 @@ sys.modules["framework"] = raft_package
 
 from framework.core.testControl import testController
 
+class ConsoleUnavailable(RuntimeError):
+    """The requested recovery console is not present in the rack config."""
+
+
 # PUBLIC_INTERFACE
 class RemoteCommand(testController):
     """Capture one remote command independently of its API exit status."""
@@ -52,6 +56,16 @@ class RemoteCommand(testController):
         self.output = ""
         self.returncode = None
         self.error = "transport"
+        # Optional: run over a specific rack-config console (e.g. a serial
+        # "recovery" console used to restart the DUT SSH daemon).
+        self.console_name = os.environ.get("RAFT_BRIDGE_CONSOLE") or None
+        if self.console_name:
+            consoles = getattr(self.dut, "consoles", None) or {}
+            if self.console_name not in consoles:
+                raise ConsoleUnavailable(self.console_name)
+            self.session = self.dut.getConsoleSession(self.console_name)
+            if self.session is None:
+                raise ConsoleUnavailable(self.console_name)
 
     def constructLogPath(self, rackName, slotName):
         self.logConfig = dict(self.logConfig)
@@ -124,6 +138,14 @@ class RemoteCommand(testController):
         self.session.prompt = "RAFT_COMMAND> "
 
         try:
+            if self.console_name:
+                # A serial console may be idle at an old prompt or hold stale
+                # output; send a bare newline and drain before configuring it.
+                self.session.write("")
+                try:
+                    self.session.read_until(self.session.prompt, timeout=2)
+                except Exception:
+                    pass
             if not self.session.write("export PS1='RAFT_COMMAND> '"):
                 self.log.stepResult(False, "Could not write to SSH shell")
                 return False
@@ -157,6 +179,10 @@ def main():
         test = RemoteCommand()
         passed = test.run(powerOff=False) is True and test.observed_pass
         error = None if passed else (test.error or "raft_failure")
+    except ConsoleUnavailable:
+        error = "recovery_unavailable"
+        print("RAFT bridge: requested console is not configured in the rack config",
+              file=sys.stderr)
     except TimeoutError:
         error = "timeout"
         print("RAFT bridge timed out; inspect RAFT_BRIDGE_LOG_DIR logs", file=sys.stderr)

@@ -21,6 +21,7 @@ import importlib
 from contextlib import ExitStack
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -31,8 +32,30 @@ from .reporting import (
 from .core import SELECTION_OPTIONS, add_selection_options, resolve_selection
 from .configuration import configure, get_settings
 
-def stop_process(process, timeout=15):
-    """Reap a child process, escalating only when graceful shutdown times out."""
+def stop_process(process, timeout=15, *, process_group=False):
+    """Reap a child, optionally stopping its owned group including descendants."""
+    if process_group:
+        # The group can outlive its leader, so do not gate signals on poll().
+        def group_signal(sig):
+            try:
+                os.killpg(process.pid, sig)
+                return True
+            except ProcessLookupError:
+                return False
+
+        group_signal(signal.SIGTERM)
+        deadline = time.monotonic() + timeout
+        while True:
+            process.poll()  # Reap the leader while waiting for its descendants.
+            if not group_signal(0):
+                process.wait()
+                return False
+            if time.monotonic() >= deadline:
+                forced = group_signal(signal.SIGKILL)
+                process.wait()
+                return forced
+            time.sleep(0.05)
+
     forced = False
     if process.poll() is None:
         try:
@@ -127,13 +150,13 @@ def stream_pytest(pytest_args, env):
     process = subprocess.Popen([sys.executable, "-m", "pytest", *pytest_args], cwd=get_settings().root,
                                env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                text=True, encoding="utf-8", errors="replace", bufsize=1,
-                               umask=0o077)
+                               umask=0o077, start_new_session=True)
     try:
         for line in process.stdout:
             print(line, end="", flush=True)
         return process.wait()
     finally:
-        stop_process(process)
+        stop_process(process, process_group=True)
         process.stdout.close()
 
 

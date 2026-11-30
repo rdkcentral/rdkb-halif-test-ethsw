@@ -16,7 +16,7 @@
 # limitations under the License.
 
 """Private reports, execution stages, and pytest reporting hooks."""
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import contextmanager, redirect_stdout, redirect_stderr
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from html import escape
@@ -63,8 +63,41 @@ def readable_timestamp(value):
     return instant.strftime("%Y-%m-%d %H:%M:%S.") + f"{instant.microsecond // 1000:03d} UTC"
  
  
+def _shell_secret_spans(text):
+    """Locate whole-argument quoted CLI secrets without interpreting the shell."""
+    pattern = re.compile(
+        r"""(?i)(?<!\S)(?P<quote>['"])--(?:password|passwd|token|secret|authorization)="""
+    )
+    position = 0
+    while match := pattern.search(text, position):
+        cursor = match.start()
+        quote = None
+        escaped = False
+        while cursor < len(text):
+            char = text[cursor]
+            if escaped:
+                escaped = False
+            elif char == chr(92) and quote != chr(39):
+                escaped = True
+            elif quote is not None:
+                if char == quote:
+                    quote = None
+            elif char in (chr(34), chr(39)):
+                quote = char
+            elif char.isspace():
+                break
+            cursor += 1
+        complete = quote is None and not escaped
+        yield match, cursor, complete
+        position = cursor
+
+
 def redact(text):
     text = str(text)
+    # shlex.join quotes the entire --key=value word, not just its value.
+    for match, end, _ in reversed(list(_shell_secret_spans(text))):
+        replacement = text[match.start():match.end()] + "[REDACTED]" + match.group("quote")
+        text = text[:match.start()] + replacement + text[end:]
     text = re.sub('(?i)("(?:password|passwd|token|secret|authorization)"\\s*:\\s*)"(?:\\\\.|[^"\\\\])*"', '\\1"[REDACTED]"', text)
     # Consume quoted values and authorization pairs before single-token values.
     text = re.sub(
@@ -101,15 +134,69 @@ def append_console(directory, title, text):
  
  
 class Tee:
+    _sensitive = re.compile(
+        r"""(?i)(?:password|passwd|token|secret|authorization)["']?\s*[:=]\s*"""
+    )
+
     def __init__(self, terminal, logfile):
         self.terminal, self.logfile = terminal, logfile
+        self.pending = ""
+
+    def _quoted_values(self):
+        """Find quoted sensitive spans, including an unterminated final span."""
+        for match, end, complete in _shell_secret_spans(self.pending):
+            yield match.start(), end, complete
+        position = 0
+        while match := self._sensitive.search(self.pending, position):
+            start = match.end()
+            if start < len(self.pending) and self.pending[start] in (chr(34), chr(39)):
+                quote = self.pending[start]
+                end = start + 1
+                while end < len(self.pending):
+                    if self.pending[end] == chr(92):
+                        end += 2
+                        continue
+                    if self.pending[end] == quote:
+                        end += 1
+                        yield match.start(), end, True
+                        position = end
+                        break
+                    end += 1
+                else:
+                    yield match.start(), len(self.pending), False
+                    return
+            else:
+                position = start
+
+    def _output(self, text):
+        if text:
+            text = redact(text)
+            self.terminal.write(text)
+            self.logfile.write(text)
  
     def write(self, text):
-        text = redact(text)
-        self.terminal.write(text)
-        self.logfile.write(text)
+        self.pending += text
+        # Retain the final line so even a key split between writes is recognized.
+        boundary = self.pending.rfind("\n") + 1
+        for start, end, complete in self._quoted_values():
+            if start < boundary and (not complete or end > boundary):
+                boundary = start
+                break
+        ready, self.pending = self.pending[:boundary], self.pending[boundary:]
+        self._output(ready)
         self.flush()
         return len(text)
+
+    def finish(self):
+        """Drain at capture shutdown, hiding any unterminated sensitive value."""
+        text = self.pending
+        for start, _, complete in self._quoted_values():
+            if not complete:
+                text = text[:start] + "[REDACTED]"
+                break
+        self.pending = ""
+        self._output(text)
+        self.flush()
  
     def flush(self):
         self.terminal.flush()
@@ -141,7 +228,17 @@ class RunReport:
         return os.fdopen(os.open(self.path / "console.log", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o600), "w", encoding="utf-8")
  
     def capture(self, logfile):
-        return redirect_stdout(Tee(sys.stdout, logfile)), redirect_stderr(Tee(sys.stderr, logfile))
+        @contextmanager
+        def capture_stream(redirect, terminal):
+            stream = Tee(terminal, logfile)
+            with redirect(stream):
+                try:
+                    yield stream
+                finally:
+                    stream.finish()
+
+        return (capture_stream(redirect_stdout, sys.stdout),
+                capture_stream(redirect_stderr, sys.stderr))
  
     def finish(self, exitcode, error=None):
         event_file = self.work_path / "events.json"

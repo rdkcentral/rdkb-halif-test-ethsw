@@ -44,17 +44,17 @@ file(RELATIVE_PATH VL_LIBDIR_FROM_BINDIR
 )
 
 # CLI
-add_executable(vl_cli cli/vl_cli.c)
+add_executable(ethsw_cli cli/ethsw_vl_cli.c dispatcher/src/ethsw_vl_main.c)
 
-target_link_libraries(vl_cli PRIVATE vl_transport)
+target_link_libraries(ethsw_cli PRIVATE vl_transport)
 
-target_compile_options(vl_cli PRIVATE
+target_compile_options(ethsw_cli PRIVATE
     -Wall
     -Wextra
     -g
 )
 
-install(TARGETS vl_cli
+install(TARGETS ethsw_cli
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
 )
 
@@ -65,6 +65,15 @@ install(TARGETS vl_cli
 set(ETHSW_HAL_LIB "" CACHE FILEPATH
     "Prebuilt libethsw_hal.so to test (empty: build the stand-in HAL)"
 )
+
+set(ETHSW_HAL_FEATURE_DEFAULT ON)
+if(ETHSW_HAL_LIB)
+    set(ETHSW_HAL_FEATURE_DEFAULT OFF)
+endif()
+option(FEATURE_RDKB_WAN_MANAGER
+    "HAL implements WAN manager support" ${ETHSW_HAL_FEATURE_DEFAULT})
+option(FEATURE_RDKB_AUTO_PORT_SWITCH
+    "HAL implements automatic port switching" ${ETHSW_HAL_FEATURE_DEFAULT})
 
 if(ETHSW_HAL_LIB)
 
@@ -94,11 +103,6 @@ else()
         dispatcher/include
     )
 
-    target_compile_definitions(ethsw_hal PUBLIC
-        FEATURE_RDKB_WAN_MANAGER
-        FEATURE_RDKB_AUTO_PORT_SWITCH
-    )
-
     target_compile_options(ethsw_hal PRIVATE
         -Wall
         -Wextra
@@ -107,14 +111,24 @@ else()
 
 endif()
 
+# Imported HALs and stand-ins expose the same feature contract to consumers.
+foreach(feature FEATURE_RDKB_WAN_MANAGER FEATURE_RDKB_AUTO_PORT_SWITCH)
+    if(${feature})
+        set_property(TARGET ethsw_hal APPEND PROPERTY
+            INTERFACE_COMPILE_DEFINITIONS ${feature})
+        if(NOT ETHSW_HAL_LIB)
+            target_compile_definitions(ethsw_hal PRIVATE ${feature})
+        endif()
+    endif()
+endforeach()
+
 #------------------------------------------------------------------------------
 # ETHSW VL Server
 #------------------------------------------------------------------------------
 
 add_executable(ethsw_vl
-    dispatcher/src/vl_main.c
+    dispatcher/src/ethsw_vl_main.c
     dispatcher/src/vl_server.c
-    dispatcher/src/component.c
     dispatcher/src/ethswhal_apis.c
 )
 

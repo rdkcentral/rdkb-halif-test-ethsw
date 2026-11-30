@@ -21,27 +21,20 @@
 #include "vl_generic.h"
 #include "../dispatcher/include/vl_common.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-struct component_route {
-    const char *name;
-    uint32_t magic;
-    const char *selector;
-};
-
-static const struct component_route routes[] = {
-    {"ethsw",       ETHSW_VL_MAGIC,       "--ethsw-api"}
-};
-
 static void usage(const char *program)
 {
-    printf("Usage: %s --component=NAME --socket=PATH "
+    printf("Usage: %s --component=NAME [--socket=PATH] "
            "(--api=NAME [--FIELD=VALUE ...] [--json=JSON] | --list-apis)\n"
-           "Components: ethsw\n"
-           "Magic and API selector are resolved internally.\n"
+           "Component: %s\n"
+           "Socket: --socket, then %s, then %s.\n"
+           "Magic and API selector are resolved from the component.\n"
            "Exit: 0 success, 1 HAL/transport failure, 2 invalid request.\n",
-           program);
+           program, vl_component_config.name, vl_component_config.socket_env,
+           vl_component_config.default_socket);
 }
 
 static int token(const char *s)
@@ -69,7 +62,7 @@ int main(int argc, char **argv)
 {
     const char *path = NULL, *component_name = NULL, *selector = NULL;
     const char *api_name = NULL, *json = NULL;
-    const struct component_route *route = NULL;
+    const vl_component *route = &vl_component_config;
     struct { const char *name; const char **value; } options[] = {
         {"--socket", &path},
         {"--component", &component_name},
@@ -136,27 +129,25 @@ int main(int argc, char **argv)
         }
         fields = 1;
     }
-    if (!path || !component_name ||
+    if (!component_name ||
         (listing ? (api_name || json || fields) : !api_name) ||
         (api_name && !token(api_name)) || (json && fields)) {
         usage(argv[0]);
         return 2;
     }
 
-    for (j = 0; j < sizeof(routes) / sizeof(routes[0]); ++j) {
-        if (!strcmp(component_name, routes[j].name)) {
-            route = &routes[j];
-            break;
-        }
-    }
-
-    if (!route) {
+    if (strcmp(component_name, route->name)) {
         fprintf(stderr, "Unknown component: %s\n", component_name);
         return 2;
     }
 
+    if (!path || !*path)
+        path = getenv(route->socket_env);
+    if (!path || !*path)
+        path = route->default_socket;
+
     magic = route->magic;
-    selector = route->selector;
+    selector = route->api_option;
     if (fields) {
         const char *cursor = (const char *)request + 1;
         size_t n = strlen(selector);
