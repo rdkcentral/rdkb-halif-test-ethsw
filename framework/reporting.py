@@ -96,7 +96,7 @@ def redact(text):
     text = str(text)
     # shlex.join quotes the entire --key=value word, not just its value.
     for match, end, _ in reversed(list(_shell_secret_spans(text))):
-        replacement = text[match.start():match.end()] + "[REDACTED]" + match.group("quote")
+        replacement = text[match.start() + 1:match.end()] + "[REDACTED]"
         text = text[:match.start()] + replacement + text[end:]
     text = re.sub('(?i)("(?:password|passwd|token|secret|authorization)"\\s*:\\s*)"(?:\\\\.|[^"\\\\])*"', '\\1"[REDACTED]"', text)
     # Consume quoted values and authorization pairs before single-token values.

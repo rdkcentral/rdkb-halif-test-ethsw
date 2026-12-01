@@ -35,6 +35,7 @@ Unlisted ports are not automatically exercised as negative cases.
 """
 from contextlib import contextmanager
 import json
+import os
 
 import pytest
 
@@ -378,13 +379,41 @@ def test_06_ethsw_get_port_admin_status(
 def test_07_ethsw_set_aging_speed(
     raft_env, api_name, case_type, port_id, aging_speed, expected_status,
 ):
-    """Profile-driven aging-speed SET; the aging time is not read back by the HAL."""
-    result = run(
-        COMPONENT, raft_env, api_name,
-        parameters={"PortId": port_id, "AgingSpeed": aging_speed},
-    )
-    _check(result, case_type, expected_status,
-           f"PortId={port_id}, AgingSpeed={aging_speed}")
+    """Restore an operator-supplied per-port baseline; the HAL has no getter."""
+    baseline = None
+    if case_type == "valid":
+        configured = os.environ.get("ETHSW_AGING_SPEED_BASELINE")
+        if not configured:
+            pytest.skip(
+                "Set ETHSW_AGING_SPEED_BASELINE to the DUT's current per-port "
+                'aging speeds as JSON, e.g. {"1": 300}; the HAL has no getter'
+            )
+        try:
+            baselines = json.loads(configured)
+        except ValueError:
+            pytest.fail("ETHSW_AGING_SPEED_BASELINE must be a JSON port-to-speed mapping")
+        if not isinstance(baselines, dict):
+            pytest.fail("ETHSW_AGING_SPEED_BASELINE must be a JSON port-to-speed mapping")
+        if str(port_id) not in baselines:
+            pytest.skip(f"No aging-speed baseline supplied for port {port_id}")
+        baseline = baselines[str(port_id)]
+        if type(baseline) is not int or not 0 <= baseline <= 0xFFFFFFFF:
+            pytest.fail(f"Aging-speed baseline for port {port_id} must be a uint32")
+    try:
+        result = run(
+            COMPONENT, raft_env, api_name,
+            parameters={"PortId": port_id, "AgingSpeed": aging_speed},
+        )
+        _check(result, case_type, expected_status,
+               f"PortId={port_id}, AgingSpeed={aging_speed}")
+    finally:
+        if baseline is not None:
+            restored = run(
+                COMPONENT, raft_env, api_name,
+                parameters={"PortId": port_id, "AgingSpeed": baseline},
+            )
+            _check(restored, "restore", 0,
+                   f"PortId={port_id}, AgingSpeed={baseline}")
 
 
 
