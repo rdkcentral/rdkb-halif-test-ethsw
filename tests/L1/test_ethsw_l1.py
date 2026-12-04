@@ -33,7 +33,7 @@ MgmtPort = 19, PortMax = 20 (MgmtPort/PortMax are rejected by the HAL).
 The device-supported subset is configured in configs/profile.yml (port_ids).
 Unlisted ports are not automatically exercised as negative cases.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 
 import pytest
@@ -238,6 +238,31 @@ def _restore_wan_state(raft_env):
 
 
 @contextmanager
+def _restore_interface_mode(raft_env, ifname):
+    """Restore an approved per-interface baseline; never assume LAN.
+
+    The profile owner must verify the baseline matches the DUT before a run.
+    Global WAN enable/port snapshots do not establish an interface's mode.
+    """
+    baselines = get_settings().components[COMPONENT].options.get("wan_mode_baselines", {})
+    if not isinstance(baselines, dict):
+        pytest.fail("wan_mode_baselines must map interface names to 0 (LAN) or 1 (WAN)")
+    if ifname is None or ifname not in baselines:
+        pytest.skip(f"Approve wan_mode_baselines for interface {ifname!r} before changing its mode")
+    original = baselines[ifname]
+    if type(original) is not int or original not in (0, 1):
+        pytest.fail(f"wan_mode_baselines[{ifname!r}] must be 0 (LAN) or 1 (WAN)")
+    try:
+        yield
+    finally:
+        restored = run(
+            COMPONENT, raft_env, "CcspHalExtSw_ethPortConfigure",
+            parameters_json=_json({"ifname": ifname, "WanMode": original}),
+        )
+        _check(restored, "restore", 0, f"ifname={ifname!r}, WanMode={original}")
+
+
+@contextmanager
 def _wan_port_precondition(raft_env, port):
     """Put the DUT into the state CcspHalExtSw_setEthWanPort needs for an accepted port.
 
@@ -245,27 +270,22 @@ def _wan_port_precondition(raft_env, port):
     port's interface has been configured for WAN mode (CcspHalExtSw_ethPortConfigure)
     and EthWAN has been enabled (CcspHalExtSw_setEthWanEnable). In a full-suite run
     test_10 and test_12 do this as a side effect; standalone runs must do it here.
-    The interface is configured back to LAN mode afterwards; the enable flag and the
-    WAN port are restored by the enclosing _restore_wan_state.
+    The interface is restored to its approved mode baseline afterwards; the enable
+    flag and WAN port are restored by the enclosing _restore_wan_state.
     """
     ifname = PORT_INTERFACES.get(port)
-    if ifname is not None:
+    with _restore_interface_mode(raft_env, ifname):
         configure = _json({"ifname": ifname, "WanMode": 1})
         configured = run(COMPONENT, raft_env, "CcspHalExtSw_ethPortConfigure",
                          parameters_json=configure)
         if field(configured["output"], "status") != 0:
             print(f"WARNING: precondition ethPortConfigure({ifname}, WanMode=1) failed: "
                   f"{configured['output']}")
-    enabled = run(COMPONENT, raft_env, "CcspHalExtSw_setEthWanEnable",
-                  parameters_json=_json({"Flag": 1}))
-    if field(enabled["output"], "status") != 0:
-        print(f"WARNING: precondition setEthWanEnable(1) failed: {enabled['output']}")
-    try:
+        enabled = run(COMPONENT, raft_env, "CcspHalExtSw_setEthWanEnable",
+                      parameters_json=_json({"Flag": 1}))
+        if field(enabled["output"], "status") != 0:
+            print(f"WARNING: precondition setEthWanEnable(1) failed: {enabled['output']}")
         yield
-    finally:
-        if ifname is not None:
-            revert = _json({"ifname": ifname, "WanMode": 0})
-            run(COMPONENT, raft_env, "CcspHalExtSw_ethPortConfigure", parameters_json=revert)
 
 
 @pytest.mark.feature(name='init')
@@ -483,7 +503,10 @@ def test_10_ethsw_eth_port_configure(
     raft_env, api_name, case_type, ifname, wan_mode, expected_status,
 ):
     payload = _json({"ifname": ifname, "WanMode": wan_mode})
-    with _restore_wan_state(raft_env):
+    mode_restore = (
+        _restore_interface_mode(raft_env, ifname) if case_type == "valid" else nullcontext()
+    )
+    with mode_restore, _restore_wan_state(raft_env):
         result = run(COMPONENT, raft_env, api_name, parameters_json=payload)
         _check(result, case_type, expected_status, f"ifname={ifname!r}, WanMode={wan_mode}")
 
