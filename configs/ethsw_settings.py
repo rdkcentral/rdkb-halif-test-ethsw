@@ -136,6 +136,8 @@ def integrate_component(component, root):
             raise ValueError(f"{path}: {key} must be a boolean")
     if type(data.get("wan_writes_approved", False)) is not bool:
         raise ValueError(f"{path}: wan_writes_approved must be a boolean")
+    if type(data.get("ethwan_link_precondition", False)) is not bool:
+        raise ValueError(f"{path}: ethwan_link_precondition must be a boolean")
     aging = data.get("aging_restore_speed")
     if aging is not None and (type(aging) is not int or aging < 0):
         raise ValueError(f"{path}: aging_restore_speed must be null or a non-negative integer")
@@ -154,6 +156,7 @@ def integrate_component(component, root):
         "unsupported_port_id": device_unsupported_port_id(ports),
         "aging_restore_speed": aging,
         "wan_writes_approved": bool(data.get("wan_writes_approved", False)),
+        "ethwan_link_precondition": bool(data.get("ethwan_link_precondition", False)),
         "wan_interfaces": tuple(wan_interfaces),
     }
     return replace(
@@ -246,3 +249,4 @@ def pytest_collection_modifyitems(config, items):
             reason = "Valid aging SET needs aging_restore_speed in the DUT profile"
         if reason:
             item.add_marker(pytest.mark.skip(reason=reason))
+

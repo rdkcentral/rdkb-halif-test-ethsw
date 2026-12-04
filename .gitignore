@@ -5,12 +5,10 @@ third_party/
 **/.pytest_cache/
 *.py[cod]
 .env
-configs/rack.yml
-configs/*.local.yml
 artifacts/
 logs/
 build*/
 install*/
 /dispatcher/include/ccsp_hal_ethsw.h
 /dispatcher/src/ethsw_hal.c
-/tests/L2/test_ethsw_l2.py
+
