@@ -35,12 +35,11 @@ Unlisted ports are not automatically exercised as negative cases.
 """
 from contextlib import contextmanager
 import json
-import os
 
 import pytest
 
-from framework.configuration import get_settings
-from framework.execution import assert_equal, field, restore_fields, run
+from framework.core.configuration import get_settings
+from framework.raft.execution import assert_equal, field, restore_fields, run
 
 pytestmark = [pytest.mark.raft, pytest.mark.component("ethsw"), pytest.mark.L1]
 
@@ -50,6 +49,7 @@ COMPONENT = "ethsw"
 DEVICE_PORTS = get_settings().components[COMPONENT].options["port_ids"]
 PROTECTED_PORTS = tuple(get_settings().components[COMPONENT].options.get("protected_port_ids", ()))
 ETH_WAN_PORTS = get_settings().components[COMPONENT].options["eth_wan_port_ids"]
+PORT_INTERFACES = get_settings().components[COMPONENT].options.get("port_interfaces", {})
 NON_WAN_PORTS = tuple(port for port in DEVICE_PORTS if port not in ETH_WAN_PORTS)
 DEFAULT_PORT = DEVICE_PORTS[0]
 ETH_PORTS = tuple(port for port in DEVICE_PORTS if 1 <= port <= 8)
@@ -70,7 +70,7 @@ LINK_1GBPS, LINK_AUTO = 3, 7
 DUPLEX_MODES = (0, 1, 2)                  # Auto, Half, Full
 DUPLEX_AUTO, DUPLEX_FULL = 0, 2
 ADMIN_STATUSES = (0, 1)                # AdminUp, AdminDown
-ADMIN_UP = 1
+ADMIN_UP = 0
 INVALID_LINK_RATES = (-1, 8, 99)
 INVALID_DUPLEX_MODES = (-1, 3, 99)
 INVALID_ADMIN_STATUSES = (-1, 2, 99)
@@ -124,6 +124,11 @@ def _pointer(output_pointer):
     return None if output_pointer == "DEFAULT" else output_pointer
 
 
+def _json(parameters):
+    """Compact JSON payload for --json SET inputs (platform convention)."""
+    return json.dumps(parameters, separators=(",", ":"))
+
+
 def _status(result):
     return field(result["output"], "status")
 
@@ -172,7 +177,7 @@ def _restore_port_state(raft_env, get_api, set_api, port_id, fields, *, dut_rest
                 COMPONENT,
                 raft_env,
                 set_api,
-                parameters={"PortId": port_id, **saved}
+                parameters_json=_json({"PortId": port_id, **saved})
             )
             assert_equal(
                 _status(restored),
@@ -202,13 +207,18 @@ def _restore_wan_port(raft_env):
         raise
     finally:
         try:
-            restored = run(COMPONENT, raft_env, "CcspHalExtSw_setEthWanPort",
-                           parameters={"Port": original})
-            if field(restored["output"], "status") != 0:
-                print(
-                    f"WARNING: Failed to restore WAN port "
-                    f"{original}. DUT returned: {restored['output']}"
-                )
+            current = run(COMPONENT, raft_env, "CcspHalExtSw_getEthWanPort")
+            changed = (field(current["output"], "status") != 0
+                       or field(current["output"], "port") != original)
+            if changed:
+                target = original if original in ETH_WAN_PORTS else ETH_WAN_PORTS[0]
+                restored = run(COMPONENT, raft_env, "CcspHalExtSw_setEthWanPort",
+                               parameters_json=_json({"Port": target}))
+                if field(restored["output"], "status") != 0:
+                    print(
+                        f"WARNING: Failed to restore WAN port "
+                        f"{target}. DUT returned: {restored['output']}"
+                    )
         except Exception as cleanup_error:
             if test_error is not None:
                 raise cleanup_error from test_error
@@ -221,11 +231,41 @@ def _restore_wan_state(raft_env):
     with restore_fields(
         COMPONENT, raft_env,
         get_api="CcspHalExtSw_getEthWanEnable", set_api="CcspHalExtSw_setEthWanEnable",
-        fields={"Flag": "enable"},
+        fields={"Flag": "enable"}, restore_as_json=True,
     ):
         with _restore_wan_port(raft_env):
             yield
 
+
+@contextmanager
+def _wan_port_precondition(raft_env, port):
+    """Put the DUT into the state CcspHalExtSw_setEthWanPort needs for an accepted port.
+
+    On HUB6 hardware setEthWanPort(<eth_wan_port_ids>) only succeeds after the
+    port's interface has been configured for WAN mode (CcspHalExtSw_ethPortConfigure)
+    and EthWAN has been enabled (CcspHalExtSw_setEthWanEnable). In a full-suite run
+    test_10 and test_12 do this as a side effect; standalone runs must do it here.
+    The interface is configured back to LAN mode afterwards; the enable flag and the
+    WAN port are restored by the enclosing _restore_wan_state.
+    """
+    ifname = PORT_INTERFACES.get(port)
+    if ifname is not None:
+        configure = _json({"ifname": ifname, "WanMode": 1})
+        configured = run(COMPONENT, raft_env, "CcspHalExtSw_ethPortConfigure",
+                         parameters_json=configure)
+        if field(configured["output"], "status") != 0:
+            print(f"WARNING: precondition ethPortConfigure({ifname}, WanMode=1) failed: "
+                  f"{configured['output']}")
+    enabled = run(COMPONENT, raft_env, "CcspHalExtSw_setEthWanEnable",
+                  parameters_json=_json({"Flag": 1}))
+    if field(enabled["output"], "status") != 0:
+        print(f"WARNING: precondition setEthWanEnable(1) failed: {enabled['output']}")
+    try:
+        yield
+    finally:
+        if ifname is not None:
+            revert = _json({"ifname": ifname, "WanMode": 0})
+            run(COMPONENT, raft_env, "CcspHalExtSw_ethPortConfigure", parameters_json=revert)
 
 
 @pytest.mark.feature(name='init')
@@ -309,7 +349,9 @@ def test_04_ethsw_set_port_cfg(
     ) as saved:
         result = run(
             COMPONENT, raft_env, "CcspHalEthSwSetPortCfg",
-            parameters={"PortId": port_id, "LinkRate": link_rate, "DuplexMode": duplex_mode},
+            parameters_json=_json(
+                {"PortId": port_id, "LinkRate": link_rate, "DuplexMode": duplex_mode}
+            ),
             restore_parameters=({"PortId": port_id, **saved} if saved is not None else None),
         )
         _check(result, case_type, expected_status,
@@ -336,7 +378,7 @@ def test_05_ethsw_set_port_admin_status(
     ) as saved:
         result = run(
             COMPONENT, raft_env, "CcspHalEthSwSetPortAdminStatus",
-            parameters={"PortId": port_id, "AdminStatus": admin_status},
+            parameters_json=_json({"PortId": port_id, "AdminStatus": admin_status}),
             restore_parameters=(
                 {"PortId": port_id, **saved}
                 if saved is not None and admin_status in (1, 2) else None
@@ -379,41 +421,13 @@ def test_06_ethsw_get_port_admin_status(
 def test_07_ethsw_set_aging_speed(
     raft_env, api_name, case_type, port_id, aging_speed, expected_status,
 ):
-    """Restore an operator-supplied per-port baseline; the HAL has no getter."""
-    baseline = None
-    if case_type == "valid":
-        configured = os.environ.get("ETHSW_AGING_SPEED_BASELINE")
-        if not configured:
-            pytest.skip(
-                "Set ETHSW_AGING_SPEED_BASELINE to the DUT's current per-port "
-                'aging speeds as JSON, e.g. {"1": 300}; the HAL has no getter'
-            )
-        try:
-            baselines = json.loads(configured)
-        except ValueError:
-            pytest.fail("ETHSW_AGING_SPEED_BASELINE must be a JSON port-to-speed mapping")
-        if not isinstance(baselines, dict):
-            pytest.fail("ETHSW_AGING_SPEED_BASELINE must be a JSON port-to-speed mapping")
-        if str(port_id) not in baselines:
-            pytest.skip(f"No aging-speed baseline supplied for port {port_id}")
-        baseline = baselines[str(port_id)]
-        if type(baseline) is not int or not 0 <= baseline <= 0xFFFFFFFF:
-            pytest.fail(f"Aging-speed baseline for port {port_id} must be a uint32")
-    try:
-        result = run(
-            COMPONENT, raft_env, api_name,
-            parameters={"PortId": port_id, "AgingSpeed": aging_speed},
-        )
-        _check(result, case_type, expected_status,
-               f"PortId={port_id}, AgingSpeed={aging_speed}")
-    finally:
-        if baseline is not None:
-            restored = run(
-                COMPONENT, raft_env, api_name,
-                parameters={"PortId": port_id, "AgingSpeed": baseline},
-            )
-            _check(restored, "restore", 0,
-                   f"PortId={port_id}, AgingSpeed={baseline}")
+    """Profile-driven aging-speed SET; the aging time is not read back by the HAL."""
+    result = run(
+        COMPONENT, raft_env, api_name,
+        parameters_json=_json({"PortId": port_id, "AgingSpeed": aging_speed}),
+    )
+    _check(result, case_type, expected_status,
+           f"PortId={port_id}, AgingSpeed={aging_speed}")
 
 
 
@@ -468,7 +482,7 @@ def test_09_ethsw_get_associated_device(raft_env, case_type, output_pointer, exp
 def test_10_ethsw_eth_port_configure(
     raft_env, api_name, case_type, ifname, wan_mode, expected_status,
 ):
-    payload = json.dumps({"ifname": ifname, "WanMode": wan_mode}, separators=(",", ":"))
+    payload = _json({"ifname": ifname, "WanMode": wan_mode})
     with _restore_wan_state(raft_env):
         result = run(COMPONENT, raft_env, api_name, parameters_json=payload)
         _check(result, case_type, expected_status, f"ifname={ifname!r}, WanMode={wan_mode}")
@@ -503,10 +517,10 @@ def test_12_ethsw_set_eth_wan_enable(raft_env, case_type, flag, expected_status)
     with restore_fields(
         COMPONENT, raft_env,
         get_api="CcspHalExtSw_getEthWanEnable", set_api="CcspHalExtSw_setEthWanEnable",
-        fields={"Flag": "enable"},
+        fields={"Flag": "enable"}, restore_as_json=True,
     ):
         result = run(COMPONENT, raft_env, "CcspHalExtSw_setEthWanEnable",
-                     parameters={"Flag": flag})
+                     parameters_json=_json({"Flag": flag}))
         _check(result, case_type, expected_status, f"Flag={flag}")
 
 
@@ -559,9 +573,16 @@ def test_14_ethsw_get_eth_wan_port(raft_env, case_type, output_pointer, expected
     ]),
 )
 def test_15_ethsw_set_eth_wan_port(raft_env, case_type, port, expected_status):
-    with _restore_wan_port(raft_env):
-        result = run(COMPONENT, raft_env, "CcspHalExtSw_setEthWanPort", parameters={"Port": port})
-        _check(result, case_type, expected_status, f"Port={port}")
+    with _restore_wan_state(raft_env):
+        if case_type == "valid":
+            with _wan_port_precondition(raft_env, port):
+                result = run(COMPONENT, raft_env, "CcspHalExtSw_setEthWanPort",
+                             parameters_json=_json({"Port": port}))
+                _check(result, case_type, expected_status, f"Port={port}")
+        else:
+            result = run(COMPONENT, raft_env, "CcspHalExtSw_setEthWanPort",
+                         parameters_json=_json({"Port": port}))
+            _check(result, case_type, expected_status, f"Port={port}")
 
 
 

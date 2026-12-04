@@ -22,14 +22,14 @@
     "columns": ["mac", "output_pointer"],
     "valid": {
       "cases": [
-        {"Case_ID": 1, "parameters": {"mac": "00:be:43:71:0b:74", "output_pointer": "DEFAULT"}}
+        {"Case_ID": 1, "parameters": {"mac": "e8:80:88:3b:e4:26", "output_pointer": "DEFAULT"}}
       ],
       "expected_status": 0
     },
     "invalid": {
       "cases": [
         {"Case_ID": 1, "parameters": {"mac": "NULL", "output_pointer": "DEFAULT"}},
-        {"Case_ID": 2, "parameters": {"mac": "00:BE:43:71:0B:74", "output_pointer": "NULL_PORT"}}
+        {"Case_ID": 2, "parameters": {"mac": "E8:80:88:3B:E4:26", "output_pointer": "NULL_PORT"}}
       ],
       "expected_status": -1
     }
@@ -38,8 +38,8 @@
     "columns": ["ifname", "WanMode"],
     "valid": {
       "cases": [
-        {"Case_ID": 1, "parameters": {"ifname": "eth0", "WanMode": 1}},
-        {"Case_ID": 2, "parameters": {"ifname": "eth0", "WanMode": 0}}
+        {"Case_ID": 1, "parameters": {"ifname": "$eth_wan_interfaces", "WanMode": 1}},
+        {"Case_ID": 2, "parameters": {"ifname": "$eth_wan_interfaces", "WanMode": 0}}
       ],
       "expected_status": 0
     },
