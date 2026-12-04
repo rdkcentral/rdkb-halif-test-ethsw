@@ -1,0 +1,14 @@
+.venv/
+**/.venv/
+third_party/
+**/__pycache__/
+**/.pytest_cache/
+*.py[cod]
+.env
+artifacts/
+logs/
+build*/
+install*/
+/dispatcher/include/ccsp_hal_ethsw.h
+/dispatcher/src/ethsw_hal.c
+

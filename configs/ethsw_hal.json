@@ -1,0 +1,62 @@
+{
+  "profile_name": "ethsw_basic",
+  "CcspHalEthSwSetAgingSpeed": {
+    "columns": ["PortId", "AgingSpeed"],
+    "valid": {
+      "cases": [
+        {"Case_ID": 1, "parameters": {"PortId": "$port_ids", "AgingSpeed": 1}}
+      ],
+      "expected_status": 0
+    },
+    "invalid": {
+      "cases": [
+        {"Case_ID": 1, "parameters": {"PortId": 19, "AgingSpeed": 1}},
+        {"Case_ID": 2, "parameters": {"PortId": 20, "AgingSpeed": 1}},
+        {"Case_ID": 3, "parameters": {"PortId": -1, "AgingSpeed": 1}},
+        {"Case_ID": 4, "parameters": {"PortId": "$port_id", "AgingSpeed": -1}}
+      ],
+      "expected_status": -1
+    }
+  },
+  "CcspHalEthSwLocatePortByMacAddress": {
+    "columns": ["mac", "output_pointer"],
+    "valid": {
+      "cases": [
+        {"Case_ID": 1, "parameters": {"mac": "e8:80:88:3b:e4:26", "output_pointer": "DEFAULT"}}
+      ],
+      "expected_status": 0
+    },
+    "invalid": {
+      "cases": [
+        {"Case_ID": 1, "parameters": {"mac": "NULL", "output_pointer": "DEFAULT"}},
+        {"Case_ID": 2, "parameters": {"mac": "E8:80:88:3B:E4:26", "output_pointer": "NULL_PORT"}}
+      ],
+      "expected_status": -1
+    }
+  },
+  "CcspHalExtSw_ethPortConfigure": {
+    "columns": ["ifname", "WanMode"],
+    "valid": {
+      "cases": [
+        {"Case_ID": 1, "parameters": {"ifname": "$eth_wan_interfaces", "WanMode": 1}},
+        {"Case_ID": 2, "parameters": {"ifname": "$eth_wan_interfaces", "WanMode": 0}}
+      ],
+      "expected_status": 0
+    },
+    "invalid": {
+      "cases": [
+        {"Case_ID": 1, "parameters": {"ifname": null, "WanMode": 1}},
+        {"Case_ID": 2, "parameters": {"ifname": "eth99", "WanMode": 1}}
+      ],
+      "expected_status": -1
+    }
+  },
+  "CcspHalExtSw_getCurrentWanHWConf": {
+    "columns": ["ExpectedResult"],
+    "valid": {
+      "cases": [
+        {"Case_ID": 1, "parameters": {"ExpectedResult": 0}}
+      ]
+    }
+  }
+}
